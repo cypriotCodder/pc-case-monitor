@@ -109,13 +109,53 @@ def read_nvidia():
         return {}
 
 
+LHM_TASK = "LibreHardwareMonitor (PC Case Monitor)"   # created by setup_lhm.ps1
+
+
+def start_lhm_task():
+    """Start LibreHardwareMonitor through its logon task (already elevated: no UAC prompt).
+    Returns False if the task doesn't exist, i.e. LHM was never set up."""
+    try:
+        r = subprocess.run(["schtasks", "/run", "/tn", LHM_TASK], capture_output=True,
+                           timeout=5, creationflags=NO_WINDOW)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def install_lhm():
+    """Run setup_lhm.ps1 elevated (Windows asks for admin once)."""
+    script = os.path.join(HERE, "setup_lhm.ps1")
+    try:
+        ctypes.windll.shell32.ShellExecuteW(
+            None, "runas", "powershell.exe",
+            f'-NoProfile -ExecutionPolicy Bypass -File "{script}"', HERE, 1)
+    except Exception:
+        pass
+
+
 class Sensors(threading.Thread):
     """Polls in the background so the UI never freezes."""
+    RETRY_S = 30            # how often to try starting LHM again while it's down
+
     def __init__(self, cfg_getter):
         super().__init__(daemon=True)
         self.cfg = cfg_getter
         self.data = {}
+        self.lhm_state = "ok"           # ok / starting / missing
+        self._next_lhm_try = 0
         psutil.cpu_percent(None)
+
+    def keep_lhm_running(self, got_data):
+        """If LibreHardwareMonitor stopped answering, start it again (at most every RETRY_S)."""
+        if got_data:
+            self.lhm_state = "ok"
+            return
+        now = time.time()
+        if now < self._next_lhm_try:
+            return
+        self._next_lhm_try = now + self.RETRY_S
+        self.lhm_state = "starting" if start_lhm_task() else "missing"
 
     def run(self):
         while True:
@@ -125,7 +165,10 @@ class Sensors(threading.Thread):
                 d["cpu_load"] = psutil.cpu_percent(None)
             except Exception:
                 pass
-            d.update(read_lhm(cfg.get("lhm_url", "")))
+            lhm = read_lhm(cfg.get("lhm_url", ""))
+            d.update(lhm)
+            if cfg.get("auto_start_lhm", True):
+                self.keep_lhm_running(bool(lhm))
             # nvidia-smi starts a whole process, so only use it when LHM has no GPU data
             if "gpu_temp" not in d or "gpu_load" not in d:
                 for k, v in read_nvidia().items():
@@ -192,6 +235,7 @@ class App:
         self.auto_var = tk.BooleanVar(value=autostart.is_enabled())
         self.menu.add_checkbutton(label="Start with Windows", variable=self.auto_var,
                                   command=lambda: autostart.set_enabled(self.auto_var.get()))
+        self.menu.add_command(label="Set up CPU temperature (LibreHardwareMonitor)...", command=install_lhm)
         self.menu.add_separator()
         self.menu.add_command(label="Exit", command=self.root.destroy)
         self.canvas.bind("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root))
@@ -264,7 +308,8 @@ class App:
         # Only redraw when something visible changed: values, clock second, or config.
         state = (tuple(None if v is None else round(v, 1) for v in self.shown.values()),
                  self.clock_key(now), self.cfg.get("theme"), self.cfg.get("layout"),
-                 self.canvas.winfo_width(), self.canvas.winfo_height(), self.mtime)
+                 self.canvas.winfo_width(), self.canvas.winfo_height(), self.mtime,
+                 self.sensors.lhm_state)
         if state != getattr(self, "_last_state", None) and self.root.state() != "iconic":
             self._last_state = state
             try:
@@ -628,6 +673,14 @@ class App:
                           fill=th["value"], font=(f, max(int(bar_h * 0.38), 8), "bold"))
 
     def render(self):
+        self.render_style()
+        cfg = self.cfg
+        th = cfg["themes"].get(cfg["theme"]) or next(iter(cfg["themes"].values()))
+        W, H = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if W >= 50 and H >= 50:
+            self.draw_lhm_hint(th, W, H, [k for k in cfg.get("show", LABELS) if k in LABELS])
+
+    def render_style(self):
         cfg = self.cfg
         th = cfg["themes"].get(cfg["theme"]) or next(iter(cfg["themes"].values()))
         c = self.canvas
@@ -672,9 +725,18 @@ class App:
             for i, k in enumerate(keys):
                 r, col = divmod(i, cols)
                 self.draw_ring(k, gap + col * (cw + gap), top + gap + r * (ch + gap), cw, ch, th)
-        if "cpu_temp" in keys and self.sensors.data.get("cpu_temp") is None and self.sensors.data:
-            c.create_text(W / 2, H - 4, anchor="s", fill=th["label"], font=(th["font"], 9),
-                          text="CPU temp needs LibreHardwareMonitor (Options > Remote Web Server)")
+    def draw_lhm_hint(self, th, W, H, keys):
+        """Small status line when CPU temp is missing, for every style."""
+        if "cpu_temp" not in keys or self.sensors.data.get("cpu_temp") is not None or not self.sensors.data:
+            return
+        state = self.sensors.lhm_state
+        if state == "missing":
+            text = "CPU temp: LibreHardwareMonitor not set up. Right-click > Set up CPU temperature"
+        elif state == "starting":
+            text = "CPU temp: starting LibreHardwareMonitor..."
+        else:
+            text = "CPU temp: LibreHardwareMonitor isn't answering (Options > Remote Web Server)"
+        self.canvas.create_text(W / 2, H - 4, anchor="s", fill=th["label"], font=(th["font"], 9), text=text)
 
     def run(self):
         self.root.mainloop()

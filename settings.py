@@ -77,7 +77,7 @@ class Settings:
         ttk.Button(bar, text="Save & close", command=self.save_close).pack(side="right")
         ttk.Button(bar, text="Apply", command=self.apply).pack(side="right", padx=6)
         ttk.Button(bar, text="Start monitor", command=self.start_monitor).pack(side="left")
-        ttk.Label(self.root, text="PC Case Monitor 1.0.0  ·  Developer: Nedim Hüray",
+        ttk.Label(self.root, text="PC Case Monitor 1.0.1  ·  Developer: Nedim Hüray",
                   foreground="#888").pack(anchor="w", padx=12, pady=(0, 8))
 
     # -- helpers
@@ -183,7 +183,26 @@ class Settings:
         self.status = ttk.Label(f, text="", wraplength=380, justify="left")
         self.status.grid(row=2, column=0, columnspan=2, sticky="w", pady=10)
         ttk.Button(f, text="Test sensors", command=self.test).grid(row=1, column=1, sticky="w")
+        ttk.Checkbutton(f, text="Keep LibreHardwareMonitor running (start it if it's closed)",
+                        variable=self.var("auto_start_lhm", self.cfg.get("auto_start_lhm", True), tk.BooleanVar)) \
+            .grid(row=3, column=0, columnspan=2, sticky="w")
+        btns = ttk.Frame(f)
+        btns.grid(row=4, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        ttk.Button(btns, text="Install / repair LibreHardwareMonitor", command=self.install_lhm).pack(side="left")
+        ttk.Button(btns, text="Start it now", command=self.start_lhm).pack(side="left", padx=6)
         return f
+
+    def install_lhm(self):
+        import monitor
+        monitor.install_lhm()
+        self.status.configure(text="Setup started in a PowerShell window. Approve the admin prompt, "
+                                   "then press Test sensors when it says OK.")
+
+    def start_lhm(self):
+        import monitor
+        ok = monitor.start_lhm_task()
+        self.status.configure(text="LibreHardwareMonitor is starting. Press Test sensors in a few seconds."
+                              if ok else "LibreHardwareMonitor isn't set up yet. Use Install / repair.")
 
     # -- theme editing
     def cur_theme(self):
@@ -248,7 +267,7 @@ class Settings:
         for k in ("warn_temp", "crit_temp", "refresh_ms", "graph_points"):
             c[k] = int(g(k))
         c["refresh_ms"] = max(250, c["refresh_ms"])
-        for k in ("show_clock", "show_graph", "animate"):
+        for k in ("show_clock", "show_graph", "animate", "auto_start_lhm"):
             c[k] = bool(g(k))
         for k in ("monitor_x", "monitor_y", "width", "height"):
             c["window"][k] = int(g(k))
@@ -279,8 +298,7 @@ class Settings:
         nv = monitor.read_nvidia()
         lines = [f"LibreHardwareMonitor: {lhm or 'not reachable'}", f"nvidia-smi: {nv or 'not available'}"]
         if "cpu_temp" not in lhm:
-            lines.append("\nNo CPU temp: run setup_lhm.bat (as admin) once, or open LibreHardwareMonitor "
-                         "and enable Options > Remote Web Server > Run.")
+            lines.append("\nNo CPU temp: press Install / repair LibreHardwareMonitor below.")
         self.status.configure(text="\n".join(lines))
 
     def run(self):

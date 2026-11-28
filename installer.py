@@ -8,7 +8,7 @@ import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 APP = "PC Case Monitor"
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 DEVELOPER = "Nedim Hüray"
 
 TEXT = {
@@ -130,7 +130,7 @@ class Setup:
 
         self.opts = {}
         for i, (k, on) in enumerate([("desktop", True), ("menu", True), ("autostart", True),
-                                     ("lhm", not self.lhm_running()), ("launch", True)]):
+                                     ("lhm", not self.lhm_set_up()), ("launch", True)]):
             self.opts[k] = tk.BooleanVar(value=on)
             self.w[k] = ttk.Checkbutton(f, variable=self.opts[k])
             self.w[k].grid(row=5 + i, column=0, columnspan=3, sticky="w", pady=(8 if i == 0 else 1, 0))
@@ -157,11 +157,12 @@ class Setup:
             widget.configure(text=self.t(key))
 
     @staticmethod
-    def lhm_running():
+    def lhm_set_up():
+        """True when LibreHardwareMonitor's logon task already exists (setup was done before)."""
         try:
-            import urllib.request
-            urllib.request.urlopen("http://localhost:8085/data.json", timeout=0.5)
-            return True
+            r = subprocess.run(["schtasks", "/query", "/tn", "LibreHardwareMonitor (PC Case Monitor)"],
+                               capture_output=True, timeout=5, creationflags=NO_WINDOW)
+            return r.returncode == 0
         except Exception:
             return False
 

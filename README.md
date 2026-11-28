@@ -44,7 +44,9 @@ To put it on your case screen: **Settings → Window**, choose the display, then
 | CPU temperature | [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) web server (`localhost:8085`) |
 | GPU temperature / load | LibreHardwareMonitor, or `nvidia-smi` as a fallback |
 
-Windows does not expose CPU temperature to normal apps, so LibreHardwareMonitor is needed for it. `setup_lhm.ps1` installs it, enables its web server and adds a logon task so it starts without a UAC prompt.
+Windows does not expose CPU temperature to normal apps, so LibreHardwareMonitor is needed for it. The installer sets it up for you (`setup_lhm.ps1`): installs it with winget, enables its web server and adds a logon task so it starts without a UAC prompt.
+
+PC Case Monitor keeps LibreHardwareMonitor running: if it stops answering, the monitor starts it again through that task (no admin prompt). If it was never set up, right-click the monitor → **Set up CPU temperature**, or use **Settings → Sensors → Install / repair**.
 
 ## Run from source
 
